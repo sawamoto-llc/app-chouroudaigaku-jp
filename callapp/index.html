@@ -496,6 +496,13 @@ function agoText(iso) {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}時間前` : `${Math.floor(h / 24)}日前`;
 }
+// 最終連絡:「たった今」以外は正確な時刻も出す(例:12/14 21:03(10時間前))。「○時間前」は切り捨てで幅があるため
+function seenText(iso) {
+  if (!iso) return '―';
+  const ago = agoText(iso);
+  return ago === 'たった今' ? ago : `${jst(iso)}(${ago})`;
+}
+
 function jst(iso) {
   return iso ? new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 }
@@ -764,10 +771,10 @@ function render(d) {
       ${isPlay ? `<span>Play版アプリ v${esc(d.app_version || '―')}</span>` : d.is_online ? `
       <span>${pw}</span>
       <span>電池 ${d.battery_level ?? '―'}%</span>
-      <span>最終連絡 ${agoText(d.last_seen_at)}</span>
+      <span>最終連絡 ${seenText(d.last_seen_at)}</span>
       ${netLine ? `<span>${netLine}</span>` : ''}
       <span>v${esc(d.app_version || '―')}${versionBadge(d)}</span>` : `
-      <span class="warn">最終連絡 ${agoText(d.last_seen_at)}(それ以降の様子は分かりません)</span>
+      <span class="warn">最終連絡 ${seenText(d.last_seen_at)}(それ以降の様子は分かりません)</span>
       <span style="color:var(--mute)">最後の報告: ${esc(STATE_JA[d.state] || d.state || '―')} ・ ${d.is_charging === false ? '電源なし' + (unpluggedSince(d) ? `(${jst(d.unplugged_at)}に抜けた)` : '') : d.is_charging ? '充電中' : '電源不明'} ・ 電池 ${d.battery_level ?? '―'}%</span>
       <span>v${esc(d.app_version || '―')}</span>`}
     </div>
