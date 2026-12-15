@@ -51,6 +51,8 @@
   .cfg { color: var(--sub); font-size: 14px; margin-top: 4px; display: flex; gap: 14px; flex-wrap: wrap; }
   .cfg .warn { color: #b3261e; font-weight: 600; }
   .badge.latest { background: #e6f4ea; color: var(--ok); }
+  .badge.must { background: #fdecea; color: #b3261e; }       /* 全員に必要な版が入っていない */
+  .badge.newer{ background: #eef1f5; color: #4a5568; }       /* 便利機能だけの新しい版がある(急ぎではない) */
   .release { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
              padding: 12px 16px; margin-bottom: 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .release b { font-size: 16px; }
@@ -467,6 +469,7 @@ function attentionScore(d) {
   if (d.is_online && d.is_charging === false) n += 20;               // 電源が抜けている?
   if (d.admin_mode === true && d.note) n += 10;                      // 貸出中なのに管理者モードのまま
   if (d.app_version && cmpVer(d.app_version, UPDATE_CAPABLE_FROM) < 0) n += 1;   // 古い(USBで更新)
+  else if (needsRequired(d)) n += 5;                                 // 全員に必要な更新が入っていない
   return n;
 }
 
@@ -630,7 +633,19 @@ function versionBadge(d) {
   if (cmpVer(d.app_version, UPDATE_CAPABLE_FROM) < 0) {
     return ` <span class="badge old" title="この版は事務局からの更新に対応していません。一度 USB で ${UPDATE_CAPABLE_FROM} 以上にすると、以後はここから更新できます">古い(USBで更新)</span>`;
   }
-  return ` <button class="small" data-update="${d.id}">v${esc(latestRelease.version)} に更新</button>`;
+  // 2026-12-15〜: 「全員に必要な版」(required_version)より古いかどうかで、赤と灰に分ける
+  const btn = ` <button class="small" data-update="${d.id}">v${esc(latestRelease.version)} に更新</button>`;
+  if (needsRequired(d)) {
+    return ` <span class="badge must" title="全員に必要な更新(v${esc(latestRelease.required_version)})がまだ入っていません">要更新</span>${btn}`;
+  }
+  return ` <span class="badge newer" title="便利機能だけの新しい版です。安定して動いているなら、そのままで大丈夫です">新しい版あり(急ぎではない)</span>${btn}`;
+}
+
+// 全員に必要な版(required_version)が入っていない端末か。印がまだ無ければ、最新より古い端末をすべて対象にする(以前の動き)
+function needsRequired(d) {
+  if (!latestRelease || !d.app_version) return false;
+  const req = latestRelease.required_version || latestRelease.version;
+  return cmpVer(d.app_version, req) < 0;
 }
 
 function renderRelease(devs) {
@@ -639,19 +654,24 @@ function renderRelease(devs) {
     box.innerHTML = '<span class="sub">最新版の情報がまだ登録されていません(tools/publish_release.py で登録します)</span>';
     return;
   }
+  // まとめて更新は「要更新」(赤)の端末だけ。便利機能だけの版は、必要な端末を個別に更新する
   const targets = devs.filter(d => d.kind !== 'play' && d.is_online && d.app_version
-    && cmpVer(d.app_version, latestRelease.version) < 0 && cmpVer(d.app_version, UPDATE_CAPABLE_FROM) >= 0);
+    && needsRequired(d) && cmpVer(d.app_version, UPDATE_CAPABLE_FROM) >= 0);
+  const mustOffline = devs.filter(d => d.kind !== 'play' && !d.is_online && d.app_version
+    && needsRequired(d) && cmpVer(d.app_version, UPDATE_CAPABLE_FROM) >= 0);
+  const reqVer = latestRelease.required_version;
   const usbOnly = devs.filter(d => d.kind !== 'play' && d.app_version && cmpVer(d.app_version, UPDATE_CAPABLE_FROM) < 0);
   box.innerHTML = `
-    <span>&#128230; 呼び出しアプリの最新版: <b>v${esc(latestRelease.version)}</b></span>
+    <span>&#128230; 呼び出しアプリの最新版: <b>v${esc(latestRelease.version)}</b>${reqVer && reqVer !== latestRelease.version ? `(全員に必要なのは v${esc(reqVer)} まで)` : ''}</span>
     <span class="sub">${latestRelease.updated_at ? jst(latestRelease.updated_at) + ' 登録' : ''}${latestRelease.note ? ' ・ ' + esc(latestRelease.note) : ''}</span>
-    ${targets.length ? `<button class="small primary" id="btnUpdateAll">オンラインの ${targets.length} 台をまとめて更新</button>`
-                     : '<span class="sub">事務局から更新できる端末は、すべて最新です</span>'}
+    ${targets.length ? `<button class="small primary" id="btnUpdateAll">要更新の ${targets.length} 台をまとめて更新</button>`
+                     : '<span class="sub">要更新の端末(オンライン)はありません</span>'}
+    ${mustOffline.length ? `<span class="sub">・ 要更新だがオフライン: ${mustOffline.map(d => esc(d.name)).join('、')}</span>` : ''}
     ${usbOnly.length ? `<span class="sub">・ USB でしか更新できない端末: ${usbOnly.map(d => esc(d.name)).join('、')}</span>` : ''}
   `;
   const all = $('#btnUpdateAll');
   if (all) all.onclick = async () => {
-    if (!confirm(`${targets.length} 台に「アプリ更新」を送りますか?\n\n授業中・授業の直前の端末は、端末側で自動的に見送られます。`)) return;
+    if (!confirm(`要更新の ${targets.length} 台に「アプリ更新」を送りますか?\n\n授業中・授業の直前の端末は、端末側で自動的に見送られます。`)) return;
     all.disabled = true;
     let ok = 0, ng = 0;
     for (const d of targets) {
